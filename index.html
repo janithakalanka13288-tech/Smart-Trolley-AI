@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+
+<html lang="en"> <head>     <meta charset="UTF-8">     <meta name="viewport" content="width=device-width, initial-scale=1.0">     <title>Smart Trolley AI\</title>     <link rel="stylesheet" href="style.css"> </head> <body>
+
+<h1>SMART TROLLEY AI</h1>
+<h2>Human Detection System</h2>
+
+<button id="startBtn">START CAMERA</button>
+
+<div class="camera-container">
+    <video id="video" autoplay playsinline muted></video>
+    <canvas id="canvas"></canvas>
+</div>
+
+<h3 id="status">AI Model Loading...</h3>
+<h3 id="direction">Direction: STOP</h3>
+
+<script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs"></script>
+<script src="https://cdn.jsdelivr.net/npm/@tensorflow-models/coco-ssd"></script>
+<script src="script.js"></script>
+
+
+</body>
+</html>
