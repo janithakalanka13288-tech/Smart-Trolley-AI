@@ -18,6 +18,18 @@ startBtn.insertAdjacentElement("afterend", switchBtn);
 let bluetoothDevice = null;
 let bluetoothCharacteristic = null;
 
+async function sendCommand(command) {
+    if (!bluetoothCharacteristic) return;
+
+    try {
+        const data = new TextEncoder().encode(command);
+        await bluetoothCharacteristic.writeValue(data);
+        console.log("Sent:", command);
+    } catch (error) {
+        console.error("Bluetooth Send Error:", error);
+    }
+}
+
 let model = null;
 let cameraStream = null;
 let cameraRunning = false;
@@ -42,10 +54,15 @@ const HISTORY_SIZE = 5;
 const SMOOTHING = 0.25;
 
 // Update direction
+// Update direction and send Bluetooth command
 function updateDirection(direction) {
     directionText.innerText = "DIRECTION: " + direction;
-}
 
+    if (direction !== previousDirection) {
+        previousDirection = direction;
+        sendCommand(direction);
+    }
+}
 // Reset tracking
 function resetTracking() {
     positionHistory = [];
