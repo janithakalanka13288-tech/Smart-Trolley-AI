@@ -55,9 +55,15 @@ const SMOOTHING = 0.55;
 
 // Update direction
 // Update direction and send Bluetooth command
+let lastSentCommand = "";
+
 function updateDirection(direction) {
     directionText.innerText = "DIRECTION: " + direction;
-    sendCommand(direction);
+
+    if (direction !== lastSentCommand) {
+        lastSentCommand = direction;
+        sendCommand(direction);
+    }
 }
 // Reset tracking
 function resetTracking() {
