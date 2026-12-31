@@ -50,18 +50,14 @@ let smoothScore = null;
 const CONFIDENCE = 0.50;
 const LEFT_LIMIT = 0.40;
 const RIGHT_LIMIT = 0.60;
-const HISTORY_SIZE = 5;
-const SMOOTHING = 0.25;
+const HISTORY_SIZE = 3;
+const SMOOTHING = 0.55;
 
 // Update direction
 // Update direction and send Bluetooth command
 function updateDirection(direction) {
     directionText.innerText = "DIRECTION: " + direction;
-
-    if (direction !== previousDirection) {
-        previousDirection = direction;
-        sendCommand(direction);
-    }
+    sendCommand(direction);
 }
 // Reset tracking
 function resetTracking() {
