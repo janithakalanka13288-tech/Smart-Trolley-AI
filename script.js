@@ -5,11 +5,25 @@ const ctx = canvas.getContext("2d");
 const statusText = document.getElementById("status");
 const directionText = document.getElementById("direction");
 const startBtn = document.getElementById("startBtn");
+const connectBtn = document.getElementById("connectBtn");
+
+// Create Camera Switch Button
+const switchBtn = document.createElement("button");
+switchBtn.innerText = "SWITCH CAMERA";
+switchBtn.style.margin = "10px";
+switchBtn.style.padding = "12px";
+switchBtn.style.display = "none";
+startBtn.insertAdjacentElement("afterend", switchBtn);
+
+let bluetoothDevice = null;
+let bluetoothCharacteristic = null;
 
 let model = null;
 let cameraStream = null;
 let cameraRunning = false;
 let detecting = false;
+
+let cameraFacing = "user";
 
 let positionHistory = [];
 let previousDirection = "STOP";
@@ -63,6 +77,25 @@ async function loadModel() {
     }
 }
 
+// Open Camera
+async function openCamera() {
+
+    cameraStream = await navigator.mediaDevices.getUserMedia({
+        video: {
+            facingMode: { ideal: cameraFacing }
+        },
+        audio: false
+    });
+
+    video.srcObject = cameraStream;
+    await video.play();
+
+    canvas.width = video.videoWidth;
+    canvas.height = video.videoHeight;
+
+    resetTracking();
+}
+
 // Start Camera
 async function startCamera() {
     if (!model || cameraRunning) return;
@@ -71,24 +104,14 @@ async function startCamera() {
         startBtn.disabled = true;
         statusText.innerText = "Starting Camera...";
 
-        cameraStream = await navigator.mediaDevices.getUserMedia({
-            video: {
-                facingMode: "user"
-            },
-            audio: false
-        });
-
-        video.srcObject = cameraStream;
-        await video.play();
-
-        canvas.width = video.videoWidth;
-        canvas.height = video.videoHeight;
-
-        resetTracking();
+        await openCamera();
 
         cameraRunning = true;
+
         startBtn.innerText = "STOP CAMERA";
         startBtn.disabled = false;
+
+        switchBtn.style.display = "inline-block";
 
         statusText.innerText = "Camera Started";
 
@@ -96,15 +119,70 @@ async function startCamera() {
 
     } catch (error) {
         console.error(error);
+
         statusText.innerText = "Camera Access Failed!";
 
         startBtn.innerText = "START CAMERA";
         startBtn.disabled = false;
+
+        switchBtn.style.display = "none";
+    }
+}
+
+// Switch Front / Back Camera
+async function switchCamera() {
+
+    if (!cameraRunning) return;
+
+    try {
+        switchBtn.disabled = true;
+        statusText.innerText = "Switching Camera...";
+
+        // Temporarily stop detection
+        cameraRunning = false;
+
+        // Stop current camera
+        if (cameraStream) {
+            cameraStream.getTracks().forEach(track => track.stop());
+            cameraStream = null;
+        }
+
+        video.srcObject = null;
+
+        // Wait for previous detection to finish
+        while (detecting) {
+            await new Promise(resolve => setTimeout(resolve, 50));
+        }
+
+        // Change camera
+        cameraFacing =
+            cameraFacing === "user" ? "environment" : "user";
+
+        await openCamera();
+
+        cameraRunning = true;
+
+        statusText.innerText =
+            cameraFacing === "user"
+                ? "Front Camera Active"
+                : "Back Camera Active";
+
+        switchBtn.disabled = false;
+
+        detectPerson();
+
+    } catch (error) {
+        console.error(error);
+
+        statusText.innerText = "Camera Switch Failed!";
+
+        switchBtn.disabled = false;
     }
 }
 
 // Stop Camera
 function stopCamera() {
+
     cameraRunning = false;
 
     if (cameraStream) {
@@ -119,21 +197,30 @@ function stopCamera() {
     resetTracking();
 
     statusText.innerText = "Camera Stopped";
+
     startBtn.innerText = "START CAMERA";
     startBtn.disabled = false;
+
+    switchBtn.style.display = "none";
 }
 
 // Start / Stop Button
 startBtn.addEventListener("click", () => {
+
     if (cameraRunning) {
         stopCamera();
     } else {
         startCamera();
     }
+
 });
+
+// Switch Button
+switchBtn.addEventListener("click", switchCamera);
 
 // Calculate Direction
 function calculateDirection(centerX) {
+
     const position = centerX / canvas.width;
 
     if (position < LEFT_LIMIT) return "LEFT";
@@ -144,6 +231,7 @@ function calculateDirection(centerX) {
 
 // Stable Direction
 function getStableDirection(newDirection) {
+
     if (newDirection === previousDirection) {
         stableCount++;
     } else {
@@ -160,12 +248,16 @@ function getStableDirection(newDirection) {
 
 // Smooth Bounding Box
 function smoothDetection(person) {
+
     const [x, y, width, height] = person.bbox;
 
     if (smoothBox === null) {
+
         smoothBox = [x, y, width, height];
         smoothScore = person.score;
+
     } else {
+
         smoothBox = smoothBox.map((oldValue, index) =>
             oldValue + SMOOTHING * (
                 person.bbox[index] - oldValue
@@ -185,12 +277,15 @@ function smoothDetection(person) {
 
 // Human Detection
 async function detectPerson() {
+
     if (!cameraRunning || detecting) return;
 
     detecting = true;
 
     try {
+
         if (video.readyState >= 2) {
+
             const predictions = await model.detect(video);
 
             if (!cameraRunning) {
@@ -206,10 +301,12 @@ async function detectPerson() {
             );
 
             if (people.length > 0) {
+
                 missedFrames = 0;
 
                 // Select largest detected person
                 const person = people.reduce((largest, current) => {
+
                     const largestArea =
                         largest.bbox[2] * largest.bbox[3];
 
@@ -219,6 +316,7 @@ async function detectPerson() {
                     return currentArea > largestArea
                         ? current
                         : largest;
+
                 });
 
                 // Apply smoothing
@@ -227,12 +325,12 @@ async function detectPerson() {
                 const [x, y, width, height] =
                     smoothPerson.bbox;
 
-                // Draw smooth green box
+                // Draw green box
                 ctx.strokeStyle = "#00ffad";
                 ctx.lineWidth = 4;
                 ctx.strokeRect(x, y, width, height);
 
-                // Smooth percentage display
+                // Display percentage
                 ctx.fillStyle = "#00ffad";
                 ctx.font = "20px Arial";
 
@@ -269,20 +367,27 @@ async function detectPerson() {
                     "HUMAN DETECTED: " + people.length;
 
             } else {
+
                 missedFrames++;
 
                 if (missedFrames >= 3) {
+
                     resetTracking();
                     statusText.innerText = "NO HUMAN DETECTED";
+
                 } else {
+
                     statusText.innerText = "Searching Human...";
+
                 }
             }
         }
 
     } catch (error) {
+
         console.error(error);
         statusText.innerText = "Detection Error!";
+
     }
 
     detecting = false;
@@ -292,5 +397,49 @@ async function detectPerson() {
     }
 }
 
-// Load model
+// Load AI Model
 loadModel();
+
+
+// Connect ESP32 using Bluetooth
+connectBtn.addEventListener("click", async () => {
+
+    try {
+
+        connectBtn.innerText = "Connecting...";
+
+        bluetoothDevice = await navigator.bluetooth.requestDevice({
+
+            filters: [{ name: "SMART_CART" }],
+
+            optionalServices: [
+                "6e400001-b5a3-f393-e0a9-e50e24dcca9e"
+            ]
+
+        });
+
+        const server = await bluetoothDevice.gatt.connect();
+
+        const service = await server.getPrimaryService(
+            "6e400001-b5a3-f393-e0a9-e50e24dcca9e"
+        );
+
+        bluetoothCharacteristic = await service.getCharacteristic(
+            "6e400002-b5a3-f393-e0a9-e50e24dcca9e"
+        );
+
+        connectBtn.innerText = "ESP32 CONNECTED";
+
+        alert("ESP32 Bluetooth Connected!");
+
+    } catch (error) {
+
+        console.error(error);
+
+        connectBtn.innerText = "CONNECT ESP32";
+
+        alert("Bluetooth Connection Failed: " + error.message);
+
+    }
+
+});
