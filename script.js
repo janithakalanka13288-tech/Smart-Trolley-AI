@@ -7,7 +7,7 @@ const directionText = document.getElementById("direction");
 const startBtn = document.getElementById("startBtn");
 const connectBtn = document.getElementById("connectBtn");
 
-// Create Camera Switch Button
+// Camera switch button
 const switchBtn = document.createElement("button");
 switchBtn.innerText = "SWITCH CAMERA";
 switchBtn.style.margin = "10px";
@@ -15,6 +15,20 @@ switchBtn.style.padding = "12px";
 switchBtn.style.display = "none";
 startBtn.insertAdjacentElement("afterend", switchBtn);
 
+// Customer buttons
+const activateBtn = document.createElement("button");
+activateBtn.innerText = "ACTIVATE CUSTOMER";
+activateBtn.style.margin = "10px";
+activateBtn.style.padding = "12px";
+startBtn.parentNode.appendChild(activateBtn);
+
+const releaseBtn = document.createElement("button");
+releaseBtn.innerText = "RELEASE CUSTOMER";
+releaseBtn.style.margin = "10px";
+releaseBtn.style.padding = "12px";
+startBtn.parentNode.appendChild(releaseBtn);
+
+// Bluetooth
 let bluetoothDevice = null;
 let bluetoothCharacteristic = null;
 
@@ -30,11 +44,27 @@ async function sendCommand(command) {
     }
 }
 
+// Voice announcement
+function speak(message) {
+    if (!("speechSynthesis" in window)) {
+        console.log("Voice not supported");
+        return;
+    }
+
+    window.speechSynthesis.cancel();
+
+    const speech = new SpeechSynthesisUtterance(message);
+    speech.lang = "en-US";
+    speech.rate = 0.9;
+
+    window.speechSynthesis.speak(speech);
+}
+
+// AI variables
 let model = null;
 let cameraStream = null;
 let cameraRunning = false;
 let detecting = false;
-
 let cameraFacing = "user";
 
 let positionHistory = [];
@@ -42,19 +72,28 @@ let previousDirection = "STOP";
 let stableCount = 0;
 let missedFrames = 0;
 
-// Smooth tracking variables
 let smoothBox = null;
 let smoothScore = null;
 
-// Settings
 const CONFIDENCE = 0.50;
 const LEFT_LIMIT = 0.40;
 const RIGHT_LIMIT = 0.60;
 const HISTORY_SIZE = 3;
 const SMOOTHING = 0.55;
 
-// Update direction
-// Update direction and send Bluetooth command
+// Customer tracking
+let selectionMode = false;
+let currentPeople = [];
+
+let targetBox = null;
+let targetLocked = false;
+let targetLost = false;
+let targetMissedFrames = 0;
+
+const TARGET_MISS_LIMIT = 3;
+const TARGET_MATCH_DISTANCE = 0.18;
+
+// Direction commands
 let lastSentCommand = "";
 
 function updateDirection(direction) {
@@ -65,7 +104,7 @@ function updateDirection(direction) {
         sendCommand(direction);
     }
 }
-// Reset tracking
+
 function resetTracking() {
     positionHistory = [];
     previousDirection = "STOP";
@@ -77,7 +116,7 @@ function resetTracking() {
     updateDirection("STOP");
 }
 
-// Load AI Model
+// Load AI model
 async function loadModel() {
     try {
         statusText.innerText = "Loading AI Model...";
@@ -96,9 +135,8 @@ async function loadModel() {
     }
 }
 
-// Open Camera
+// Camera
 async function openCamera() {
-
     cameraStream = await navigator.mediaDevices.getUserMedia({
         video: {
             facingMode: { ideal: cameraFacing }
@@ -115,7 +153,6 @@ async function openCamera() {
     resetTracking();
 }
 
-// Start Camera
 async function startCamera() {
     if (!model || cameraRunning) return;
 
@@ -129,7 +166,6 @@ async function startCamera() {
 
         startBtn.innerText = "STOP CAMERA";
         startBtn.disabled = false;
-
         switchBtn.style.display = "inline-block";
 
         statusText.innerText = "Camera Started";
@@ -138,29 +174,21 @@ async function startCamera() {
 
     } catch (error) {
         console.error(error);
-
         statusText.innerText = "Camera Access Failed!";
 
         startBtn.innerText = "START CAMERA";
         startBtn.disabled = false;
-
-        switchBtn.style.display = "none";
     }
 }
 
-// Switch Front / Back Camera
+// Switch camera
 async function switchCamera() {
-
     if (!cameraRunning) return;
 
     try {
         switchBtn.disabled = true;
-        statusText.innerText = "Switching Camera...";
-
-        // Temporarily stop detection
         cameraRunning = false;
 
-        // Stop current camera
         if (cameraStream) {
             cameraStream.getTracks().forEach(track => track.stop());
             cameraStream = null;
@@ -168,12 +196,10 @@ async function switchCamera() {
 
         video.srcObject = null;
 
-        // Wait for previous detection to finish
         while (detecting) {
             await new Promise(resolve => setTimeout(resolve, 50));
         }
 
-        // Change camera
         cameraFacing =
             cameraFacing === "user" ? "environment" : "user";
 
@@ -187,21 +213,17 @@ async function switchCamera() {
                 : "Back Camera Active";
 
         switchBtn.disabled = false;
-
         detectPerson();
 
     } catch (error) {
         console.error(error);
-
         statusText.innerText = "Camera Switch Failed!";
-
         switchBtn.disabled = false;
     }
 }
 
-// Stop Camera
+// Stop camera
 function stopCamera() {
-
     cameraRunning = false;
 
     if (cameraStream) {
@@ -213,33 +235,32 @@ function stopCamera() {
 
     ctx.clearRect(0, 0, canvas.width, canvas.height);
 
+    selectionMode = false;
+    targetBox = null;
+    targetLocked = false;
+    targetLost = false;
+    currentPeople = [];
+
     resetTracking();
 
     statusText.innerText = "Camera Stopped";
-
     startBtn.innerText = "START CAMERA";
     startBtn.disabled = false;
-
     switchBtn.style.display = "none";
 }
 
-// Start / Stop Button
 startBtn.addEventListener("click", () => {
-
     if (cameraRunning) {
         stopCamera();
     } else {
         startCamera();
     }
-
 });
 
-// Switch Button
 switchBtn.addEventListener("click", switchCamera);
 
-// Calculate Direction
+// Direction calculation
 function calculateDirection(centerX) {
-
     const position = centerX / canvas.width;
 
     if (position < LEFT_LIMIT) return "LEFT";
@@ -248,9 +269,7 @@ function calculateDirection(centerX) {
     return "CENTER";
 }
 
-// Stable Direction
 function getStableDirection(newDirection) {
-
     if (newDirection === previousDirection) {
         stableCount++;
     } else {
@@ -265,18 +284,14 @@ function getStableDirection(newDirection) {
     return directionText.innerText.replace("DIRECTION: ", "");
 }
 
-// Smooth Bounding Box
+// Smooth bounding box
 function smoothDetection(person) {
-
     const [x, y, width, height] = person.bbox;
 
     if (smoothBox === null) {
-
         smoothBox = [x, y, width, height];
         smoothScore = person.score;
-
     } else {
-
         smoothBox = smoothBox.map((oldValue, index) =>
             oldValue + SMOOTHING * (
                 person.bbox[index] - oldValue
@@ -294,17 +309,157 @@ function smoothDetection(person) {
     };
 }
 
-// Human Detection
-async function detectPerson() {
+// Draw person box
+function drawPerson(person, color, label) {
+    const [x, y, width, height] = person.bbox;
 
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 4;
+    ctx.strokeRect(x, y, width, height);
+
+    ctx.fillStyle = color;
+    ctx.font = "20px Arial";
+    ctx.fillText(label, x, y > 25 ? y - 5 : 25);
+}
+
+// Activate customer
+activateBtn.addEventListener("click", () => {
+    if (!cameraRunning) {
+        alert("Please start the camera first!");
+        return;
+    }
+
+    targetBox = null;
+    targetLocked = false;
+    targetLost = false;
+    targetMissedFrames = 0;
+
+    smoothBox = null;
+    positionHistory = [];
+
+    selectionMode = true;
+
+    resetTracking();
+
+    statusText.innerText = "TAP THE CUSTOMER TO SELECT";
+
+    speak("Please select your customer.");
+});
+
+// Select customer by touching their box
+canvas.style.pointerEvents = "auto";
+canvas.style.cursor = "crosshair";
+
+canvas.addEventListener("click", (event) => {
+    if (!selectionMode || currentPeople.length === 0) return;
+
+    const rect = canvas.getBoundingClientRect();
+
+    const scaleX = canvas.width / rect.width;
+    const scaleY = canvas.height / rect.height;
+
+    const clickX = (event.clientX - rect.left) * scaleX;
+    const clickY = (event.clientY - rect.top) * scaleY;
+
+    const selectedPerson = currentPeople.find(person => {
+        const [x, y, width, height] = person.bbox;
+
+        return (
+            clickX >= x &&
+            clickX <= x + width &&
+            clickY >= y &&
+            clickY <= y + height
+        );
+    });
+
+    if (!selectedPerson) {
+        statusText.innerText = "PLEASE TAP INSIDE A PERSON BOX";
+        return;
+    }
+
+    targetBox = [...selectedPerson.bbox];
+
+    targetLocked = true;
+    targetLost = false;
+    targetMissedFrames = 0;
+    selectionMode = false;
+
+    smoothBox = null;
+    positionHistory = [];
+
+    resetTracking();
+
+    statusText.innerText = "CUSTOMER ACTIVATED";
+
+    speak("Customer activated. Smart trolley is ready to follow you.");
+});
+
+// Release customer
+releaseBtn.addEventListener("click", () => {
+    selectionMode = false;
+
+    targetBox = null;
+    targetLocked = false;
+    targetLost = false;
+    targetMissedFrames = 0;
+
+    smoothBox = null;
+    positionHistory = [];
+
+    resetTracking();
+
+    statusText.innerText = "CUSTOMER RELEASED";
+
+    speak("Customer released. Thank you.");
+});
+
+// Find the same target using its previous position
+function findTarget(people) {
+    if (!targetBox || people.length === 0) return null;
+
+    const oldCenterX = targetBox[0] + targetBox[2] / 2;
+    const oldCenterY = targetBox[1] + targetBox[3] / 2;
+
+    let bestPerson = null;
+    let bestDistance = Infinity;
+
+    for (const person of people) {
+        const [x, y, width, height] = person.bbox;
+
+        const centerX = x + width / 2;
+        const centerY = y + height / 2;
+
+        const dx = (centerX - oldCenterX) / canvas.width;
+        const dy = (centerY - oldCenterY) / canvas.height;
+
+        const distance = Math.sqrt(dx * dx + dy * dy);
+
+        const oldArea = targetBox[2] * targetBox[3];
+        const newArea = width * height;
+        const areaRatio = newArea / Math.max(oldArea, 1);
+
+        if (
+            distance < TARGET_MATCH_DISTANCE &&
+            areaRatio > 0.4 &&
+            areaRatio < 2.5 &&
+            distance < bestDistance
+        ) {
+            bestDistance = distance;
+            bestPerson = person;
+        }
+    }
+
+    return bestPerson;
+}
+
+// Human detection
+async function detectPerson() {
     if (!cameraRunning || detecting) return;
 
     detecting = true;
 
     try {
-
         if (video.readyState >= 2) {
-
             const predictions = await model.detect(video);
 
             if (!cameraRunning) {
@@ -319,94 +474,103 @@ async function detectPerson() {
                 person.score >= CONFIDENCE
             );
 
-            if (people.length > 0) {
+            currentPeople = people;
 
-                missedFrames = 0;
-
-                // Select largest detected person
-                const person = people.reduce((largest, current) => {
-
-                    const largestArea =
-                        largest.bbox[2] * largest.bbox[3];
-
-                    const currentArea =
-                        current.bbox[2] * current.bbox[3];
-
-                    return currentArea > largestArea
-                        ? current
-                        : largest;
-
+            // Selection mode: show all people
+            if (selectionMode) {
+                people.forEach((person, index) => {
+                    drawPerson(
+                        person,
+                        "#ffff00",
+                        "CUSTOMER " + (index + 1) + " - TAP"
+                    );
                 });
 
-                // Apply smoothing
-                const smoothPerson = smoothDetection(person);
-
-                const [x, y, width, height] =
-                    smoothPerson.bbox;
-
-                // Draw green box
-                ctx.strokeStyle = "#00ffad";
-                ctx.lineWidth = 4;
-                ctx.strokeRect(x, y, width, height);
-
-                // Display percentage
-                ctx.fillStyle = "#00ffad";
-                ctx.font = "20px Arial";
-
-                ctx.fillText(
-                    "PERSON " +
-                    Math.round(smoothPerson.score * 100) + "%",
-                    x,
-                    y > 25 ? y - 5 : 25
-                );
-
-                // Calculate center
-                const centerX = x + width / 2;
-
-                positionHistory.push(centerX);
-
-                if (positionHistory.length > HISTORY_SIZE) {
-                    positionHistory.shift();
-                }
-
-                const averageX =
-                    positionHistory.reduce(
-                        (sum, value) => sum + value, 0
-                    ) / positionHistory.length;
-
-                const newDirection =
-                    calculateDirection(averageX);
-
-                const finalDirection =
-                    getStableDirection(newDirection);
-
-                updateDirection(finalDirection);
-
                 statusText.innerText =
-                    "HUMAN DETECTED: " + people.length;
+                    people.length > 0
+                        ? "TAP THE CUSTOMER YOU WANT"
+                        : "SEARCHING CUSTOMERS";
 
-            } else {
+                updateDirection("STOP");
+            }
 
-                missedFrames++;
+            // Customer locked
+            else if (targetLocked && !targetLost) {
+                const person = findTarget(people);
 
-                if (missedFrames >= 3) {
+                if (person) {
+                    targetMissedFrames = 0;
 
-                    resetTracking();
-                    statusText.innerText = "NO HUMAN DETECTED";
+                    targetBox = [...person.bbox];
 
+                    const smoothPerson = smoothDetection(person);
+
+                    const [x, y, width, height] =
+                        smoothPerson.bbox;
+
+                    drawPerson(
+                        { bbox: [x, y, width, height] },
+                        "#00ffad",
+                        "LOCKED CUSTOMER"
+                    );
+
+                    const centerX = x + width / 2;
+
+                    positionHistory.push(centerX);
+
+                    if (positionHistory.length > HISTORY_SIZE) {
+                        positionHistory.shift();
+                    }
+
+                    const averageX =
+                        positionHistory.reduce(
+                            (sum, value) => sum + value, 0
+                        ) / positionHistory.length;
+
+                    const newDirection =
+                        calculateDirection(averageX);
+
+                    const finalDirection =
+                        getStableDirection(newDirection);
+
+                    updateDirection(finalDirection);
+
+                    statusText.innerText = "CUSTOMER ACTIVATED - FOLLOWING";
                 } else {
+                    targetMissedFrames++;
 
-                    statusText.innerText = "Searching Human...";
+                    if (targetMissedFrames >= TARGET_MISS_LIMIT) {
+                        targetLost = true;
 
+                        updateDirection("STOP");
+
+                        statusText.innerText =
+                            "CUSTOMER LOST - TROLLEY STOPPED";
+                    } else {
+                        updateDirection("STOP");
+                        statusText.innerText = "SEARCHING LOCKED CUSTOMER";
+                    }
+                }
+            }
+
+            // No customer selected
+            else {
+                updateDirection("STOP");
+
+                if (targetLost) {
+                    statusText.innerText =
+                        "CUSTOMER LOST - ACTIVATE AGAIN";
+                } else {
+                    statusText.innerText =
+                        "NO CUSTOMER ACTIVATED";
                 }
             }
         }
 
     } catch (error) {
-
         console.error(error);
-        statusText.innerText = "Detection Error!";
-
+        updateDirection("STOP");
+        statusText.innerText = "DETECTION ERROR!";
     }
 
     detecting = false;
@@ -416,25 +580,19 @@ async function detectPerson() {
     }
 }
 
-// Load AI Model
+// Load model
 loadModel();
-
 
 // Connect ESP32 using Bluetooth
 connectBtn.addEventListener("click", async () => {
-
     try {
-
         connectBtn.innerText = "Connecting...";
 
         bluetoothDevice = await navigator.bluetooth.requestDevice({
-
             filters: [{ name: "SMART_CART" }],
-
             optionalServices: [
                 "6e400001-b5a3-f393-e0a9-e50e24dcca9e"
             ]
-
         });
 
         const server = await bluetoothDevice.gatt.connect();
@@ -452,13 +610,10 @@ connectBtn.addEventListener("click", async () => {
         alert("ESP32 Bluetooth Connected!");
 
     } catch (error) {
-
         console.error(error);
 
         connectBtn.innerText = "CONNECT ESP32";
 
         alert("Bluetooth Connection Failed: " + error.message);
-
     }
-
 });
