@@ -44,7 +44,7 @@ async function sendCommand(command) {
     }
 }
 
-// Voice announcement
+// Professional voice announcement
 function speak(message) {
     if (!("speechSynthesis" in window)) {
         console.log("Voice not supported");
@@ -55,7 +55,21 @@ function speak(message) {
 
     const speech = new SpeechSynthesisUtterance(message);
     speech.lang = "en-US";
-    speech.rate = 0.9;
+    speech.rate = 0.92;
+    speech.pitch = 1.08;
+    speech.volume = 1;
+
+    const voices = window.speechSynthesis.getVoices();
+    const preferredVoice = voices.find(voice =>
+        /samantha|zira|female|aria|jenny|google.*english/i.test(voice.name) &&
+        voice.lang.toLowerCase().startsWith("en")
+    ) || voices.find(voice =>
+        voice.lang.toLowerCase() === "en-us"
+    );
+
+    if (preferredVoice) {
+        speech.voice = preferredVoice;
+    }
 
     window.speechSynthesis.speak(speech);
 }
@@ -89,9 +103,20 @@ let targetBox = null;
 let targetLocked = false;
 let targetLost = false;
 let targetMissedFrames = 0;
+let targetAppearance = null;
 
-const TARGET_MISS_LIMIT = 3;
-const TARGET_MATCH_DISTANCE = 0.18;
+const TARGET_MISS_LIMIT = 15;
+const TARGET_MATCH_DISTANCE = 0.40;
+const TARGET_APPEARANCE_THRESHOLD = 0.58;
+const APPEARANCE_UPDATE_THRESHOLD = 0.78;
+
+// Temporary canvas used to sample the selected person's clothing colours
+const appearanceCanvas = document.createElement("canvas");
+appearanceCanvas.width = 48;
+appearanceCanvas.height = 64;
+const appearanceCtx = appearanceCanvas.getContext("2d", {
+    willReadFrequently: true
+});
 
 // Direction commands
 let lastSentCommand = "";
@@ -239,6 +264,8 @@ function stopCamera() {
     targetBox = null;
     targetLocked = false;
     targetLost = false;
+    targetAppearance = null;
+    targetMissedFrames = 0;
     currentPeople = [];
 
     resetTracking();
@@ -322,6 +349,88 @@ function drawPerson(person, color, label) {
     ctx.fillText(label, x, y > 25 ? y - 5 : 25);
 }
 
+// Build a simple clothing-colour signature from the person's central body area.
+// This helps distinguish the selected customer from other detected people.
+function getAppearanceSignature(person) {
+    if (!video.videoWidth || !video.videoHeight) return null;
+
+    const [x, y, width, height] = person.bbox;
+
+    // Ignore some of the background around the person.
+    const cropX = Math.max(0, x + width * 0.20);
+    const cropY = Math.max(0, y + height * 0.22);
+    const cropWidth = Math.min(
+        video.videoWidth - cropX,
+        width * 0.60
+    );
+    const cropHeight = Math.min(
+        video.videoHeight - cropY,
+        height * 0.62
+    );
+
+    if (cropWidth < 5 || cropHeight < 5) return null;
+
+    try {
+        appearanceCtx.drawImage(
+            video,
+            cropX, cropY, cropWidth, cropHeight,
+            0, 0, appearanceCanvas.width, appearanceCanvas.height
+        );
+
+        const pixels = appearanceCtx.getImageData(
+            0, 0, appearanceCanvas.width, appearanceCanvas.height
+        ).data;
+
+        const bins = 8;
+        const histogram = new Array(bins * 3).fill(0);
+        let count = 0;
+
+        for (let i = 0; i < pixels.length; i += 4) {
+            const r = pixels[i];
+            const g = pixels[i + 1];
+            const b = pixels[i + 2];
+
+            histogram[Math.min(bins - 1, Math.floor(r / 32))]++;
+            histogram[bins + Math.min(bins - 1, Math.floor(g / 32))]++;
+            histogram[(bins * 2) + Math.min(bins - 1, Math.floor(b / 32))]++;
+            count++;
+        }
+
+        if (count === 0) return null;
+
+        // Normalize each colour channel separately.
+        for (let channel = 0; channel < 3; channel++) {
+            let channelTotal = 0;
+            for (let i = 0; i < bins; i++) {
+                channelTotal += histogram[channel * bins + i];
+            }
+
+            for (let i = 0; i < bins; i++) {
+                const index = channel * bins + i;
+                histogram[index] /= Math.max(channelTotal, 1);
+            }
+        }
+
+        return histogram;
+    } catch (error) {
+        console.warn("Appearance sampling failed:", error);
+        return null;
+    }
+}
+
+// Compare two colour signatures. Result is between 0 and 1.
+function compareAppearance(first, second) {
+    if (!first || !second) return 0;
+
+    let similarity = 0;
+
+    for (let i = 0; i < first.length; i++) {
+        similarity += Math.min(first[i], second[i]);
+    }
+
+    return similarity / 3;
+}
+
 // Activate customer
 activateBtn.addEventListener("click", () => {
     if (!cameraRunning) {
@@ -332,6 +441,7 @@ activateBtn.addEventListener("click", () => {
     targetBox = null;
     targetLocked = false;
     targetLost = false;
+    targetAppearance = null;
     targetMissedFrames = 0;
 
     smoothBox = null;
@@ -378,6 +488,13 @@ canvas.addEventListener("click", (event) => {
     }
 
     targetBox = [...selectedPerson.bbox];
+    targetAppearance = getAppearanceSignature(selectedPerson);
+
+    if (!targetAppearance) {
+        statusText.innerText = "PLEASE SELECT CUSTOMER AGAIN";
+        speak("Please select the customer again.");
+        return;
+    }
 
     targetLocked = true;
     targetLost = false;
@@ -401,6 +518,7 @@ releaseBtn.addEventListener("click", () => {
     targetBox = null;
     targetLocked = false;
     targetLost = false;
+    targetAppearance = null;
     targetMissedFrames = 0;
 
     smoothBox = null;
@@ -413,15 +531,20 @@ releaseBtn.addEventListener("click", () => {
     speak("Customer released. Thank you.");
 });
 
-// Find the same target using its previous position
+// Find the selected customer using position, size and clothing-colour signature.
+// A different person should not be accepted just because they enter the camera view.
 function findTarget(people) {
-    if (!targetBox || people.length === 0) return null;
+    if (!targetBox || !targetAppearance || people.length === 0) {
+        return null;
+    }
 
     const oldCenterX = targetBox[0] + targetBox[2] / 2;
     const oldCenterY = targetBox[1] + targetBox[3] / 2;
+    const oldArea = targetBox[2] * targetBox[3];
 
     let bestPerson = null;
-    let bestDistance = Infinity;
+    let bestScore = -Infinity;
+    let bestAppearance = 0;
 
     for (const person of people) {
         const [x, y, width, height] = person.bbox;
@@ -431,21 +554,54 @@ function findTarget(people) {
 
         const dx = (centerX - oldCenterX) / canvas.width;
         const dy = (centerY - oldCenterY) / canvas.height;
-
         const distance = Math.sqrt(dx * dx + dy * dy);
 
-        const oldArea = targetBox[2] * targetBox[3];
         const newArea = width * height;
         const areaRatio = newArea / Math.max(oldArea, 1);
 
         if (
-            distance < TARGET_MATCH_DISTANCE &&
-            areaRatio > 0.4 &&
-            areaRatio < 2.5 &&
-            distance < bestDistance
+            distance > TARGET_MATCH_DISTANCE ||
+            areaRatio < 0.30 ||
+            areaRatio > 3.0
         ) {
-            bestDistance = distance;
+            continue;
+        }
+
+        const appearance = getAppearanceSignature(person);
+
+        if (!appearance) continue;
+
+        const appearanceScore = compareAppearance(
+            targetAppearance,
+            appearance
+        );
+
+        // Reject candidates whose clothing colours differ too much.
+        if (appearanceScore < TARGET_APPEARANCE_THRESHOLD) {
+            continue;
+        }
+
+        const positionScore =
+            1 - (distance / TARGET_MATCH_DISTANCE);
+
+        const score =
+            (appearanceScore * 0.75) +
+            (positionScore * 0.25);
+
+        if (score > bestScore) {
+            bestScore = score;
             bestPerson = person;
+            bestAppearance = appearanceScore;
+        }
+    }
+
+    if (bestPerson && bestAppearance >= APPEARANCE_UPDATE_THRESHOLD) {
+        const newAppearance = getAppearanceSignature(bestPerson);
+
+        if (newAppearance) {
+            targetAppearance = targetAppearance.map((oldValue, index) =>
+                oldValue * 0.97 + newAppearance[index] * 0.03
+            );
         }
     }
 
@@ -539,16 +695,17 @@ async function detectPerson() {
                 } else {
                     targetMissedFrames++;
 
+                    // Stop immediately whenever the selected customer is not matched.
+                    updateDirection("STOP");
+
                     if (targetMissedFrames >= TARGET_MISS_LIMIT) {
                         targetLost = true;
-
-                        updateDirection("STOP");
 
                         statusText.innerText =
                             "CUSTOMER LOST - TROLLEY STOPPED";
                     } else {
-                        updateDirection("STOP");
-                        statusText.innerText = "SEARCHING LOCKED CUSTOMER";
+                        statusText.innerText =
+                            "SEARCHING FOR LOCKED CUSTOMER";
                     }
                 }
             }
