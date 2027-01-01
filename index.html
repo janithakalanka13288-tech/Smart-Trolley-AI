@@ -1,25 +1,41 @@
 <!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Smart Trolley AI</title>
+    <link rel="stylesheet" href="style.css">
 
-<html lang="en"> <head>     <meta charset="UTF-8">     <meta name="viewport" content="width=device-width, initial-scale=1.0">     <title>Smart Trolley AI\</title>     <link rel="stylesheet" href="style.css"> </head> <body>
+    <script type="importmap">
+    {
+        "imports": {
+            "@ultralytics/yolo": "https://esm.sh/@ultralytics/yolo",
+            "@litertjs/core": "https://esm.sh/@litertjs/core",
+            "@litertjs/wasm-utils": "https://esm.sh/@litertjs/wasm-utils"
+        }
+    }
+    </script>
+</head>
 
-<h1>SMART TROLLEY AI</h1>
-<h2>Human Detection System</h2>
+<body>
 
-<button id="startBtn">START CAMERA</button>
-<button id="connectBtn">CONNECT ESP32</button>
+    <h1>SMART TROLLEY AI</h1>
+    <h2>Human Detection & Obstacle Detection System</h2>
 
-<div class="camera-container">
-    <video id="video" autoplay playsinline muted></video>
-    <canvas id="canvas"></canvas>
-</div>
+    <button id="startBtn">START CAMERA</button>
+    <button id="connectBtn">CONNECT ESP32</button>
 
-<h3 id="status">AI Model Loading...</h3>
-<h3 id="direction">Direction: STOP</h3>
+    <div class="camera-container">
+        <video id="video" autoplay playsinline muted></video>
+        <canvas id="canvas"></canvas>
+    </div>
 
-<script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs"></script>
-<script src="https://cdn.jsdelivr.net/npm/@tensorflow-models/coco-ssd"></script>
-<script src="script.js"></script>
+    <h3 id="status">AI Models Loading...</h3>
+    <h3 id="direction">DIRECTION: STOP</h3>
 
+    <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@tensorflow-models/coco-ssd"></script>
+    <script type="module" src="script.js"></script>
 
 </body>
 </html>
