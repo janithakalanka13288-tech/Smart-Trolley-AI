@@ -1,3 +1,4 @@
+import { YOLO } from "@ultralytics/yolo";
 const video = document.getElementById("video");
 const canvas = document.getElementById("canvas");
 const ctx = canvas.getContext("2d");
@@ -29,8 +30,11 @@ releaseBtn.style.padding = "12px";
 startBtn.parentNode.appendChild(releaseBtn);
 
 // Bluetooth
+const SENSOR_UUID = "6e400003-b5a3-f393-e0a9-e50e24dcca9e";
+
 let bluetoothDevice = null;
 let bluetoothCharacteristic = null;
+let sensorCharacteristic = null;
 
 async function sendCommand(command) {
     if (!bluetoothCharacteristic) return;
@@ -42,6 +46,18 @@ async function sendCommand(command) {
     } catch (error) {
         console.error("Bluetooth Send Error:", error);
     }
+}
+
+// Receive sensor data from ESP32
+function handleSensorData(event) {
+
+    const value = new TextDecoder().decode(event.target.value);
+
+    const [distance, leftIR, rightIR] = value.split(",").map(Number);
+
+    console.log("Ultrasonic Distance:", distance);
+    console.log("Left IR:", leftIR);
+    console.log("Right IR:", rightIR);
 }
 
 // Professional voice announcement
@@ -80,6 +96,20 @@ let cameraStream = null;
 let cameraRunning = false;
 let detecting = false;
 let cameraFacing = "user";
+
+// YOLO obstacle detection
+let obstacleModel = null;
+let obstacleResults = [];
+let obstacleDetectionRunning = false;
+
+const OBSTACLE_CONFIDENCE = 0.30;
+const OBSTACLE_DETECTION_INTERVAL = 700;
+
+// Obstacle safety control
+let obstacleDetected = false;
+let obstacleStopActive = false;
+
+const OBSTACLE_STOP_DELAY = 1000;
 
 let positionHistory = [];
 let previousDirection = "STOP";
@@ -141,25 +171,35 @@ function resetTracking() {
     updateDirection("STOP");
 }
 
-// Load AI model
+// Load AI models
 async function loadModel() {
     try {
-        statusText.innerText = "Loading AI Model...";
+        statusText.innerText = "Loading Human Detection Model...";
         startBtn.disabled = true;
 
+        // Existing human detection model
         model = await cocoSsd.load({
             base: "lite_mobilenet_v2"
         });
 
-        statusText.innerText = "AI Model Ready!";
+        statusText.innerText = "Loading YOLO Obstacle Model...";
+
+        // Load YOLO TFLite model
+        obstacleModel = await YOLO.load("./yolo11n.tflite");
+
+        console.log("Human Detection Model Ready!");
+        console.log("YOLO Obstacle Model Ready!");
+
+        statusText.innerText = "Both AI Models Ready!";
         startBtn.disabled = false;
 
     } catch (error) {
+        console.error("AI Model Loading Error:", error);
+
         statusText.innerText = "AI Model Loading Failed!";
-        console.error(error);
+        startBtn.disabled = false;
     }
 }
-
 // Camera
 async function openCamera() {
     cameraStream = await navigator.mediaDevices.getUserMedia({
@@ -608,6 +648,65 @@ function findTarget(people) {
     return bestPerson;
 }
 
+// YOLO Obstacle Detection
+async function detectObstacles() {
+
+    if (!cameraRunning || !obstacleModel || obstacleDetectionRunning) {
+        return;
+    }
+
+    obstacleDetectionRunning = true;
+
+    try {
+        if (video.readyState >= 2) {
+
+            const results = await obstacleModel.predict(video, {
+                conf: OBSTACLE_CONFIDENCE
+            });
+
+            if (cameraRunning) {
+
+                obstacleResults = results.boxes.filter(box =>
+    box.name.toLowerCase() !== "person"
+);
+
+obstacleDetected = obstacleResults.length > 0;
+
+if (obstacleDetected) {
+
+    if (!obstacleStopActive) {
+        obstacleStopActive = true;
+
+        updateDirection("STOP");
+
+        console.log("OBSTACLE DETECTED - TROLLEY STOPPED");
+    }
+
+} else {
+
+    if (obstacleStopActive) {
+        obstacleStopActive = false;
+
+        lastSentCommand = "";
+
+        console.log("OBSTACLE CLEARED");
+    }
+}
+
+                console.log(
+                    "Detected Obstacles:",
+                    obstacleResults.map(box => box.name)
+                );
+            }
+        }
+
+    } catch (error) {
+        console.error("YOLO Detection Error:", error);
+    }
+
+    obstacleDetectionRunning = false;
+}
+
 // Human detection
 async function detectPerson() {
     if (!cameraRunning || detecting) return;
@@ -624,6 +723,29 @@ async function detectPerson() {
             }
 
             ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+            // Draw YOLO obstacle detection boxes
+obstacleResults.forEach(box => {
+
+    const x = box.x1;
+    const y = box.y1;
+    const width = box.x2 - box.x1;
+    const height = box.y2 - box.y1;
+
+    ctx.strokeStyle = "#ff4444";
+    ctx.lineWidth = 3;
+
+    ctx.strokeRect(x, y, width, height);
+
+    ctx.fillStyle = "#ff4444";
+    ctx.font = "18px Arial";
+
+    ctx.fillText(
+        box.name + " " + (box.conf * 100).toFixed(0) + "%",
+        x,
+        y > 25 ? y - 5 : 25
+    );
+});
 
             const people = predictions.filter(person =>
                 person.class === "person" &&
@@ -689,9 +811,13 @@ async function detectPerson() {
                     const finalDirection =
                         getStableDirection(newDirection);
 
-                    updateDirection(finalDirection);
-
-                    statusText.innerText = "CUSTOMER ACTIVATED - FOLLOWING";
+                   if (!obstacleStopActive) {
+    updateDirection(finalDirection);
+    statusText.innerText = "CUSTOMER ACTIVATED - FOLLOWING";
+} else {
+    updateDirection("STOP");
+    statusText.innerText = "OBSTACLE DETECTED - STOPPING";
+}
                 } else {
                     targetMissedFrames++;
 
@@ -732,9 +858,14 @@ async function detectPerson() {
 
     detecting = false;
 
-    if (cameraRunning) {
-        setTimeout(detectPerson, 100);
+   if (cameraRunning) {
+
+    setTimeout(detectPerson, 100);
+
+    if (!obstacleDetectionRunning) {
+        setTimeout(detectObstacles, OBSTACLE_DETECTION_INTERVAL);
     }
+}
 }
 
 // Load model
@@ -761,6 +892,16 @@ connectBtn.addEventListener("click", async () => {
         bluetoothCharacteristic = await service.getCharacteristic(
             "6e400002-b5a3-f393-e0a9-e50e24dcca9e"
         );
+
+        // Receive ESP32 sensor data
+sensorCharacteristic = await service.getCharacteristic(SENSOR_UUID);
+
+await sensorCharacteristic.startNotifications();
+
+sensorCharacteristic.addEventListener(
+    "characteristicvaluechanged",
+    handleSensorData
+);
 
         connectBtn.innerText = "ESP32 CONNECTED";
 
